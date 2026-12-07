@@ -1,0 +1,2 @@
+gcloud config set compute/zone Zone
+gcloud container clusters create io --zone Zone
