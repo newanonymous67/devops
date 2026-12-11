@@ -1,0 +1,29 @@
+source <(gcloud storage cat gs://spls/gsp318/script.sh)
+gcloud storage cp gs://spls/gsp318/valkyrie-app.tgz .
+tar -xzf valkyrie-app.tgz
+cd valkyrie-app
+nano Dockerfile
+FROM golang:1.10
+WORKDIR /go/src/app
+COPY source .
+RUN go install -v
+ENTRYPOINT ["app","-single=true","-port=8080"]
+docker build -t valkyrie-app:v0.0.3 .
+docker images
+
+docker run -p 8080:8080 valkyrie-app:v0.0.3 &
+
+gcloud artifacts repositories create valkyrie-repo \
+    --repository-format=docker \
+    --location=REGION \
+    --description="Docker repository"
+gcloud auth configure-docker REGION-docker.pkg.dev
+docker tag valkyrie-app:v0.0.3 \
+REGION-docker.pkg.dev/PROJECT_ID/REPOSITORY/valkyrie-app:v0.0.3
+docker push REGION-docker.pkg.dev/PROJECT_ID/REPOSITORY/valkyrie-app:v0.0.3
+
+gcloud container clusters get-credentials valkyrie-dev --zone ZONE
+deployment.yaml
+image: REGION-docker.pkg.dev/PROJECT_ID/REPOSITORY/valkyrie-app:v0.0.3
+kubectl create -f k8s/deployment.yaml
+kubectl create -f k8s/service.yaml
