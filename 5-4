@@ -1,0 +1,271 @@
+# **GSP752 – Manage Terraform State**
+
+This lab has two main parts: **managing Terraform state and importing existing Docker infrastructure**.
+
+## **1. Task 1 – Work with Terraform backends**
+
+Create `main.tf`:
+
+```
+provider "google" {
+  project = "PROJECT_ID"
+  region  = "REGION"
+}
+
+resource "google_storage_bucket" "test-bucket-for-state" {
+  name                        = "PROJECT_ID"
+  location                    = "US"
+  uniform_bucket_level_access = true
+}
+```
+
+### **A. Configure local backend**
+
+Add this block to `main.tf`:
+
+```
+terraform {
+  backend "local" {
+    path = "terraform/state/terraform.tfstate"
+  }
+}
+```
+
+Initialize and create the bucket:
+
+```
+terraform init
+terraform apply
+terraform show
+```
+
+### **B. Configure Cloud Storage backend**
+
+Replace the local backend with:
+
+```
+terraform {
+  backend "gcs" {
+    bucket = "PROJECT_ID"
+    prefix = "terraform/state"
+  }
+}
+```
+
+Migrate the state:
+
+```
+terraform init -migrate-state
+```
+
+### **C. Refresh Terraform state**
+
+After changing the bucket's labels in Google Cloud Console, run:
+
+```
+terraform refresh
+terraform show
+```
+
+### **D. Clean up workspace**
+
+Change the backend back to local:
+
+```
+terraform {
+  backend "local" {
+    path = "terraform/state/terraform.tfstate"
+  }
+}
+```
+
+Migrate state back:
+
+```
+terraform init -migrate-state
+```
+
+Add this argument to the bucket resource:
+
+```
+force_destroy = true
+```
+
+Apply and destroy:
+
+```
+terraform apply
+terraform destroy
+```
+
+## **2. Task 2 – Import Terraform configuration**
+
+### **A. Create Docker container**
+
+Create an NGINX container:
+
+```
+docker run --name hashicorp-learn --detach --publish 8080:80 nginx:latest
+```
+
+Verify:
+
+```
+docker ps
+```
+
+### **B. Import container into Terraform**
+
+Clone the repository:
+
+```
+git clone https://github.com/hashicorp/learn-terraform-import.git
+cd learn-terraform-import
+terraform init
+```
+
+In `main.tf`, comment out or remove the Docker provider's `host` argument:
+
+```
+provider "docker" {
+  # host = "npipe:////.//pipe//docker_engine"
+}
+```
+
+In `docker.tf`, create an empty resource:
+
+```
+resource "docker_container" "web" {}
+```
+
+Import the existing container:
+
+```
+terraform import docker_container.web $(docker inspect -f {{.ID}} hashicorp-learn)
+terraform show
+```
+
+### **C. Create matching Terraform configuration**
+
+Export the imported state:
+
+```
+terraform show -no-color > docker.tf
+```
+
+Edit `docker.tf`, keeping only the important attributes:
+
+```
+resource "docker_container" "web" {
+  image = "IMAGE_ID"
+  name  = "hashicorp-learn"
+
+  ports {
+    external = 8080
+    internal = 80
+    ip       = "0.0.0.0"
+    protocol = "tcp"
+  }
+}
+```
+
+Replace `IMAGE_ID` with the image ID from the imported state.
+
+Verify and apply:
+
+```
+terraform plan
+terraform apply
+```
+
+### **D. Create Docker image resource**
+
+Find the image tag:
+
+```
+docker image inspect IMAGE_ID -f {{.RepoTags}}
+```
+
+Add to `docker.tf`:
+
+```
+resource "docker_image" "nginx" {
+  name = "nginx:latest"
+}
+```
+
+Create the image resource:
+
+```
+terraform apply
+```
+
+Update the container to reference the image resource:
+
+```
+resource "docker_container" "web" {
+  image = docker_image.nginx.image_id
+  name  = "hashicorp-learn"
+
+  ports {
+    external = 8080
+    internal = 80
+    ip       = "0.0.0.0"
+    protocol = "tcp"
+  }
+}
+```
+
+Apply:
+
+```
+terraform apply
+```
+
+### **E. Modify and destroy container**
+
+Change the external port from `8080` to `8081` in `docker.tf`.
+
+```
+terraform apply
+docker ps
+```
+
+Destroy the infrastructure:
+
+```
+terraform destroy
+docker ps --filter "name=hashicorp-learn"
+```
+
+## **Important commands for revision**
+
+| Command                         | Purpose                                 |
+| ------------------------------- | --------------------------------------- |
+| `terraform init`                | Initialize Terraform/backend            |
+| `terraform apply`               | Apply configuration                     |
+| `terraform show`                | Display current state                   |
+| `terraform refresh`             | Refresh state from real infrastructure  |
+| `terraform init -migrate-state` | Migrate state between backends          |
+| `terraform import`              | Import existing resources               |
+| `terraform show -no-color`      | Display state without formatting colors |
+| `terraform destroy`             | Delete managed resources                |
+| `docker ps`                     | List running containers                 |
+| `docker inspect`                | Inspect container details               |
+
+## **Important concepts**
+
+- **Terraform State:** Tracks resources managed by Terraform.
+- **Backend:** Determines where Terraform stores its state.
+- **Local Backend:** Stores state on the local filesystem.
+- **GCS Backend:** Stores state in Google Cloud Storage.
+- **State Migration:** Transfers state from one backend to another.
+- **Terraform Import:** Brings existing infrastructure under Terraform management.
+- **State Refresh:** Synchronizes Terraform's recorded state with actual infrastructure.
+
+**Remember:** This lab mainly tests two things:
+
+1. Local backend → GCS backend → refresh → local backend.
+2. Create Docker container → import into Terraform → configure → modify → destroy.
+
+**Important exam note:** `terraform import` imports the resource into the state file; it does not automatically generate its Terraform configuration. That's why we create `docker.tf` separately.
